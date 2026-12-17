@@ -1518,8 +1518,8 @@ def main() -> None:
         st.markdown(
             """
             <div class="main-header">
-                <h2>Si Boka — Estimasi Biaya Perbaikan Body</h2>
-                <p>Astra Daihatsu Karawaci • Terhubung ke Database Google Sheets</p>
+                <h2>Estimasi Biaya Perbaikan Body Repair</h2>
+                <p>Astra Daihatsu Karawaci</p>
             </div>
             """,
             unsafe_allow_html=True,
