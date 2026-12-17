@@ -1432,7 +1432,7 @@ def go_to_page(target_page: str) -> None:
 # ==============================================================================
 def main() -> None:
     st.set_page_config(
-        page_title="Si Boka - Estimasi Biaya Perbaikan Body",
+        page_title="Estimasi Biaya Perbaikan Body",
         page_icon="🚗",
         layout="wide",
         initial_sidebar_state="collapsed",
