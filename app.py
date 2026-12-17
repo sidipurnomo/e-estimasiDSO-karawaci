@@ -14,10 +14,10 @@ import streamlit as st
 # ==============================================================================
 # KONFIGURASI DATABASE (SAMA PERSIS DENGAN APK "Si Boka_1.0.apk")
 # ==============================================================================
-SPREADSHEET_ID = "1WuE1ZAGwGgsWTsm2yY6csZ5GfrN_FtDLYxmvuxLRdYE"
+SPREADSHEET_ID = "1D3IpvDjzjV2nEvhSrtlLiyyL3GghpL7U1wMVu1zwnHk"
 APPS_SCRIPT_URL = (
     "https://script.google.com/macros/s/"
-    "AKfycbz6jcCfT_jvCTt9qj3CrfXvijliJvSbCf9W4QT71hhGqrCw6Aj8qappFefGByLDv8fm/exec"
+    "AKfycbxD3Z9vXZ4Q5OnqYRbj5v0pyY8tcvDoaVUqvq6UU4KPCrLfxn_VfTAzvZecPSJD9qmXBg/exec"
 )
 
 SHEET_TIPE = "tipe_kendaraan"   # Sheet 1
