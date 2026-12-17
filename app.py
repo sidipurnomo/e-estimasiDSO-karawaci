@@ -21,7 +21,7 @@ import streamlit.components.v1 as components
 # ==============================================================================
 DEFAULT_SPREADSHEET_ID = "1D3IpvDjzjV2nEvhSrtlLiyyL3GghpL7U1wMVu1zwnHk"
 # Isi URL Web App '/exec' hasil deploy Kode.gs v2 (atau set via st.secrets["APPS_SCRIPT_URL"] / sidebar)
-DEFAULT_APPS_SCRIPT_URL = ""
+DEFAULT_APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxD3Z9vXZ4Q5OnqYRbj5v0pyY8tcvDoaVUqvq6UU4KPCrLfxn_VfTAzvZecPSJD9qmXBg/exec"
 
 SHEET_TIPE = "tipe_kendaraan"
 SHEET_HARGA = "harga_jasa"
