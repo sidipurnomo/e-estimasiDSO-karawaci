@@ -12,7 +12,7 @@ import requests
 import streamlit as st
 
 # ==============================================================================
-# KONFIGURASI DATABASE (SAMA PERSIS DENGAN APK "Si Boka_1.0.apk")
+# KONFIGURASI DATABASE 
 # ==============================================================================
 SPREADSHEET_ID = "1D3IpvDjzjV2nEvhSrtlLiyyL3GghpL7U1wMVu1zwnHk"
 APPS_SCRIPT_URL = (
@@ -493,7 +493,7 @@ def main() -> None:
             """
             <div class="main-header">
                 <h2>Estimasi Biaya Perbaikan Body Repair</h2>
-                <p>Astra Daihatsu Karawaci • Versi Web (Terhubung ke Database Google Sheets)</p>
+                <p>Astra Daihatsu Karawaci</p>
             </div>
             """,
             unsafe_allow_html=True,
