@@ -426,7 +426,7 @@ def init_state() -> None:
 # ==============================================================================
 def main() -> None:
     st.set_page_config(
-        page_title="Si Boka - Estimasi Biaya Perbaikan Body",
+        page_title="Estimasi Biaya Perbaikan Body Repair DSO Karawaci",
         page_icon="🚗",
         layout="wide",
         initial_sidebar_state="collapsed",
@@ -492,7 +492,7 @@ def main() -> None:
         st.markdown(
             """
             <div class="main-header">
-                <h2>Si Boka — Estimasi Biaya Perbaikan Body</h2>
+                <h2>Estimasi Biaya Perbaikan Body Repair</h2>
                 <p>Astra Daihatsu Karawaci • Versi Web (Terhubung ke Database Google Sheets)</p>
             </div>
             """,
