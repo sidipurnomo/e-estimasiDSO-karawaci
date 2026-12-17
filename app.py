@@ -234,6 +234,16 @@ def format_num_clean(value: float) -> Any:
     return int(rounded) if rounded.is_integer() else rounded
 
 
+def extract_branch_city(cabang: str) -> str:
+    c = collapse_ws(cabang)
+    if not c:
+        return "Karawaci"
+    if "karawaci" in c.lower():
+        return "Karawaci"
+    tokens = c.split()
+    return tokens[-1] if tokens else "Karawaci"
+
+
 def parse_number(val: object) -> float:
     if val is None:
         return 0.0
@@ -295,6 +305,10 @@ def normalize_npk(val: object) -> str:
     if re.fullmatch(r"\d+\.0+", s):
         s = s.split(".")[0]
     return s
+
+
+def normalize_plat(plat: str) -> str:
+    return re.sub(r"\s+", " ", str(plat or "").strip().upper())
 
 
 def is_html_response(text: str) -> bool:
@@ -401,7 +415,7 @@ def load_sheet_df(spreadsheet_id: str, sheet_name: str, query: Optional[str] = N
     url = gviz_csv_url(spreadsheet_id, sheet_name, query)
     resp = requests.get(url, timeout=20)
     resp.raise_for_status()
-    text = resp.text or ""
+    text = resp.content.decode("utf-8", errors="replace")
     if is_html_response(text):
         raise PermissionError(
             f"Sheet '{sheet_name}' mengembalikan halaman HTML/login. "
@@ -577,6 +591,7 @@ def build_estimasi_pdf(
         )
 
     tgl_pendek = timestamp_wib.split(" ")[0] if timestamp_wib else ""
+    kota_ttd = extract_branch_city(cabang)
 
     # 1. Header banner merah Daihatsu
     rect_fill(36, 758, 523, 58, 0.776, 0.157, 0.157)
@@ -718,7 +733,7 @@ def build_estimasi_pdf(
     draw_text(36, 109, "3. Untuk proses klaim asuransi, mohon siapkan STNK, SIM, dan polis aktif.", 7.3, False, gray_lbl)
     draw_text(36, 97, "4. Lembar estimasi ini bukan merupakan kuitansi atau tagihan resmi.", 7.3, False, gray_lbl)
 
-    draw_text(474, 144, f"Karawaci, {tgl_pendek}", 8.0, False, dark_val, align="center")
+    draw_text(474, 144, f"{kota_ttd}, {tgl_pendek}", 8.0, False, dark_val, align="center")
     draw_text(474, 132, "Service Advisor / Pemeriksa", 7.8, False, gray_lbl, align="center")
     line(405, 92, 543, 92, 0.35, 0.38, 0.43, 0.7)
     draw_text(474, 80, _pdf_fit_text(nama_pemeriksa, 140, 8.2, True), 8.2, True, dark_val, align="center")
@@ -785,6 +800,7 @@ def build_estimasi_html(
     booking: str = "",
 ) -> str:
     tgl_pendek = timestamp_wib.split(" ")[0] if timestamp_wib else ""
+    kota_ttd = extract_branch_city(cabang)
     logo_uri = get_image_data_uri("daihatsu.png")
     logo_html = (
         f'<img src="{logo_uri}" alt="Daihatsu" style="height:40px;margin-right:12px;background:#fff;padding:4px;border-radius:6px;">'
@@ -813,7 +829,6 @@ def build_estimasi_html(
         )
     rows_html = "\n".join(tr_items)
 
-    ppn_block = ""
     if include_ppn:
         ppn_block = (
             f"<div class='sum-row bold'><span>Biaya Spesial</span><span>{esc(format_rp(biaya_spesial))}</span></div>"
@@ -933,7 +948,7 @@ def build_estimasi_html(
       4. Lembar ini bukan kuitansi atau tagihan resmi.
     </div>
     <div class="sign">
-      Karawaci, {esc(tgl_pendek)}<br>Service Advisor / Pemeriksa
+      {esc(kota_ttd)}, {esc(tgl_pendek)}<br>Service Advisor / Pemeriksa
       <div class="sign-line"></div>
       <strong>{esc(nama_pemeriksa)}</strong>
     </div>
@@ -944,7 +959,7 @@ def build_estimasi_html(
 
 
 # ==============================================================================
-# LOGIKA DATA MASTER & UPLOAD
+# LOGIKA DATA MASTER, PERHITUNGAN & UPLOAD
 # ==============================================================================
 def find_user_by_npk(df_users: pd.DataFrame, npk_input: str) -> Tuple[Optional[Dict[str, str]], str]:
     if df_users.empty:
@@ -959,6 +974,9 @@ def find_user_by_npk(df_users: pd.DataFrame, npk_input: str) -> Tuple[Optional[D
     status_col = find_column(cols, exact_names=["status"], keywords=["status"])
 
     target = normalize_npk(npk_input)
+    if not target:
+        return None, "Silakan masukkan NPK terlebih dahulu."
+
     series_npk = df_users[npk_col].apply(normalize_npk)
     matched = df_users[series_npk == target]
 
@@ -1111,6 +1129,163 @@ def parse_informasi(df_info: pd.DataFrame) -> Dict[str, str]:
     return info
 
 
+def calculate_totals(
+    panel_status: Dict[str, str],
+    panel_prices: Dict[str, float],
+    info: Dict[str, str],
+    include_ppn: bool,
+) -> Dict[str, Any]:
+    panel_rows: List[Dict[str, Any]] = []
+    ng_items: List[Dict[str, Any]] = []
+    total_harga = 0.0
+    ok_count = 0
+    ng_count = 0
+
+    for idx, p in enumerate(PANELS, start=1):
+        key = p["key"]
+        status_val = "NOT OK" if str(panel_status.get(key, "OK")).upper() == "NOT OK" else "OK"
+        harga_unit = float(panel_prices.get(key, 0.0) or 0.0)
+        biaya_panel = harga_unit if status_val == "NOT OK" else 0.0
+        if status_val == "NOT OK":
+            ng_count += 1
+            total_harga += biaya_panel
+            ng_items.append({"key": key, "display": p["display"], "biaya": biaya_panel})
+        else:
+            ok_count += 1
+        panel_rows.append(
+            {
+                "No": idx,
+                "Key": key,
+                "Panel": p["display"],
+                "Status": status_val,
+                "BiayaNum": biaya_panel,
+                "Biaya": format_rp(biaya_panel),
+            }
+        )
+
+    diskon_ratio, diskon_pct = parse_percent(info.get("diskon", "0"))
+    nominal_diskon = float(round(total_harga * diskon_ratio))
+    biaya_spesial = max(total_harga - nominal_diskon, 0.0)
+
+    pajak_ratio, pajak_pct = parse_percent(info.get("pajak", "0"))
+    apply_ppn = bool(include_ppn and pajak_pct > 0)
+    nominal_ppn = float(round(biaya_spesial * pajak_ratio)) if apply_ppn else 0.0
+    total_akhir = biaya_spesial + nominal_ppn
+
+    return {
+        "panel_rows": panel_rows,
+        "ng_items": ng_items,
+        "ok_count": ok_count,
+        "ng_count": ng_count,
+        "total_harga": total_harga,
+        "diskon_pct": diskon_pct,
+        "nominal_diskon": nominal_diskon,
+        "biaya_spesial": biaya_spesial,
+        "include_ppn": apply_ppn,
+        "pajak_pct": pajak_pct,
+        "nominal_ppn": nominal_ppn,
+        "total_akhir": total_akhir,
+    }
+
+
+def build_pemeriksaan_payload(
+    *,
+    timestamp_wib: str,
+    vehicle_type: str,
+    user_info: Dict[str, str],
+    plat_nomor: str,
+    nama_pemilik: str,
+    no_hp_wa: str,
+    totals: Dict[str, Any],
+) -> Tuple[Dict[str, Any], List[Any]]:
+    panel_biaya_map = {r["Key"]: format_num_clean(r["BiayaNum"]) for r in totals["panel_rows"]}
+    record: Dict[str, Any] = {
+        "Tanggal": timestamp_wib,
+        "Type Kendaraan": vehicle_type,
+        "Nama Pemeriksa": user_info.get("nama", ""),
+        "Cabang": user_info.get("cabang", ""),
+        "Plat Nomor": plat_nomor,
+        "Nama Pemilik": nama_pemilik,
+        "No WA": no_hp_wa,
+    }
+    for p in PANELS:
+        record[p["key"]] = panel_biaya_map.get(p["key"], 0)
+    record.update(
+        {
+            "Total Estimasi": format_num_clean(totals["total_harga"]),
+            "Diskon (%)": format_num_clean(totals["diskon_pct"]),
+            "Nominal Diskon": format_num_clean(totals["nominal_diskon"]),
+            "Biaya Spesial": format_num_clean(totals["biaya_spesial"]),
+            "PPN (%)": format_num_clean(totals["pajak_pct"] if totals["include_ppn"] else 0),
+            "Total Akhir": format_num_clean(totals["total_akhir"]),
+        }
+    )
+    row_values = [record[col] for col in PEMERIKSAAN_COLUMNS]
+    return record, row_values
+
+
+def build_whatsapp_message(
+    *,
+    plat_nomor: str,
+    vehicle_type: str,
+    nama_pemilik: str,
+    nama_pemeriksa: str,
+    cabang: str,
+    timestamp_wib: str,
+    totals: Dict[str, Any],
+    promo: str = "",
+    kontak_text: str = "",
+    booking: str = "",
+) -> str:
+    lines = [
+        "*ESTIMASI BIAYA PERBAIKAN BODY - SI BOKA*",
+        f"{cabang} | Body & Paint Service",
+        f"Tanggal: {timestamp_wib} WIB",
+        "",
+        f"• Nama Pemilik: {nama_pemilik}",
+        f"• Plat Nomor: {plat_nomor}",
+        f"• Tipe Kendaraan: {vehicle_type}",
+        f"• Pemeriksa (SA): {nama_pemeriksa}",
+        "",
+        f"*Panel Perlu Perbaikan ({totals['ng_count']} Panel):*",
+    ]
+    if totals["ng_items"]:
+        for idx, item in enumerate(totals["ng_items"], start=1):
+            lines.append(f"{idx}. {item['display']}: {format_rp(item['biaya'])}")
+    else:
+        lines.append("- Tidak ada panel NOT OK (seluruh 16 panel kondisi OK).")
+
+    lines.extend(
+        [
+            "",
+            f"Total Estimasi Normal: {format_rp(totals['total_harga'])}",
+            f"Diskon ({totals['diskon_pct']:g}%): - {format_rp(totals['nominal_diskon'])}",
+            f"*Biaya Spesial: {format_rp(totals['biaya_spesial'])}*",
+        ]
+    )
+    if totals["include_ppn"]:
+        lines.append(f"PPN ({totals['pajak_pct']:g}%): + {format_rp(totals['nominal_ppn'])}")
+        lines.append(f"*TOTAL AKHIR (+PPN): {format_rp(totals['total_akhir'])}*")
+    elif totals["pajak_pct"] > 0:
+        lines.append("_(Harga setelah diskon, belum termasuk PPN)_")
+
+    if promo:
+        lines.append("")
+        lines.append(f"Promo: {promo}")
+    if kontak_text:
+        lines.append(f"Konsultasi / Klaim: {kontak_text}")
+    if booking:
+        lines.append(f"Booking Service: {booking}")
+
+    lines.extend(
+        [
+            "",
+            "_Catatan: Estimasi awal berdasarkan inspeksi visual. Biaya final dapat menyesuaikan hasil pengecekan bengkel._",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def ping_apps_script(apps_script_url: str, spreadsheet_id: str) -> Tuple[bool, str]:
     clean_url, err = normalize_apps_script_url(apps_script_url)
     if not clean_url:
@@ -1203,6 +1378,7 @@ def init_state() -> None:
         "spreadsheet_id": _get_secret("SPREADSHEET_ID", DEFAULT_SPREADSHEET_ID),
         "apps_script_url": _get_secret("APPS_SCRIPT_URL", DEFAULT_APPS_SCRIPT_URL),
         "user_info": None,
+        "npk_input": "",
         "selected_type": "",
         "plat_nomor": "",
         "no_hp": "",
@@ -1211,18 +1387,25 @@ def init_state() -> None:
         "panel_prices": {p["key"]: 0.0 for p in PANELS},
         "price_row_found": True,
         "include_ppn": False,
+        "hasil_timestamp_wib": "",
         "upload_status": None,
         "last_uploaded_sig": None,
     }
     for k, v in defaults.items():
         if k not in st.session_state:
             st.session_state[k] = v
+    for p in PANELS:
+        rk = f"radio_{p['key']}"
+        if rk not in st.session_state:
+            st.session_state[rk] = st.session_state.panel_status.get(p["key"], "OK")
 
 
 def set_all_panels_ok() -> None:
     st.session_state.panel_status = {p["key"]: "OK" for p in PANELS}
     for p in PANELS:
         st.session_state[f"radio_{p['key']}"] = "OK"
+    st.session_state.upload_status = None
+    st.session_state.last_uploaded_sig = None
 
 
 def reset_inspection() -> None:
@@ -1230,11 +1413,18 @@ def reset_inspection() -> None:
     st.session_state.no_hp = ""
     st.session_state.nama_pemilik = ""
     set_all_panels_ok()
-    st.session_state.upload_status = None
-    st.session_state.last_uploaded_sig = None
     st.session_state.include_ppn = False
     st.session_state.price_row_found = True
+    st.session_state.hasil_timestamp_wib = ""
+    st.session_state.upload_status = None
+    st.session_state.last_uploaded_sig = None
     st.session_state.page = "login"
+
+
+def go_to_page(target_page: str) -> None:
+    if target_page == "hasil":
+        st.session_state.hasil_timestamp_wib = dt.datetime.now(WIB_TZ).strftime("%Y-%m-%d %H:%M:%S")
+    st.session_state.page = target_page
 
 
 # ==============================================================================
@@ -1282,6 +1472,36 @@ def main() -> None:
             margin-bottom: 1rem;
             color: #1f2937;
         }
+        .panel-badge-ok {
+            background: #e8f5e9;
+            color: #2e7d32;
+            border: 1px solid #a5d6a7;
+            border-radius: 8px;
+            padding: 0.85rem 0.5rem;
+            text-align: center;
+            font-weight: 700;
+            margin-bottom: 0.45rem;
+        }
+        .panel-badge-ng {
+            background: #ffebee;
+            color: #c62828;
+            border: 1px solid #ef9a9a;
+            border-radius: 8px;
+            padding: 0.85rem 0.5rem;
+            text-align: center;
+            font-weight: 700;
+            margin-bottom: 0.45rem;
+        }
+        .promo-banner {
+            background: #fff8e1;
+            border: 1px solid #ffe082;
+            border-left: 4px solid #f57c00;
+            padding: 0.7rem 1rem;
+            border-radius: 6px;
+            margin-bottom: 1rem;
+            color: #4e342e;
+            font-weight: 600;
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -1327,6 +1547,16 @@ def main() -> None:
         df_pemeriksaan_raw, exact_names=["tanggal", "plat nomor"], keywords=["tanggal", "plat"]
     )
 
+    info = parse_informasi(df_info)
+    kontak_list = [x for x in [info.get("kontak1", ""), info.get("kontak2", "")] if x]
+    kontak_text = " / ".join(kontak_list)
+    promo_text = info.get("promo", "")
+    booking_text = info.get("booking", "")
+
+    vehicle_types = extract_vehicle_types(df_tipe)
+    if not vehicle_types and not df_harga.empty:
+        vehicle_types = extract_vehicle_types(df_harga)
+
     # Sidebar status & konfigurasi Apps Script
     with st.sidebar:
         st.subheader("Status Database")
@@ -1343,4 +1573,490 @@ def main() -> None:
         st.write(f"- `{SHEET_HARGA}`: {len(df_harga)} baris")
         st.write(f"- `{SHEET_INFO}`: {len(df_info)} baris")
         st.write(f"- `{SHEET_PENGGUNA}`: {len(df_users)} pengguna")
-        st.write(
+        st.write(f"- `{SHEET_UPLOAD}`: {len(df_pemeriksaan)} riwayat")
+
+        if db_ok:
+            st.success("Database Google Sheets aktif.")
+        else:
+            st.error(f"Gagal memuat database: {db_err}")
+
+        st.markdown("---")
+        st.subheader("Koneksi Upload (Apps Script)")
+        url_input = st.text_input(
+            "URL Web App (/exec)",
+            value=apps_script_url,
+            placeholder="https://script.google.com/macros/s/.../exec",
+            help="Isi URL deployment Web App '/exec' dari Kode.gs v2 atau atur melalui st.secrets['APPS_SCRIPT_URL'].",
+        ).strip()
+        if url_input != apps_script_url:
+            st.session_state.apps_script_url = url_input
+            apps_script_url = url_input
+
+        if st.button("🔌 Tes Koneksi Apps Script", use_container_width=True):
+            with st.spinner("Menguji koneksi Web App..."):
+                ok_ping, msg_ping = ping_apps_script(apps_script_url, spreadsheet_id)
+            if ok_ping:
+                st.success(msg_ping)
+            else:
+                st.error(msg_ping)
+
+        if st.session_state.user_info:
+            ui = st.session_state.user_info
+            st.markdown("---")
+            st.caption(f"Login sebagai: **{ui['nama']}** (`{ui['npk']}`)")
+            st.button("🚪 Reset / Pemeriksaan Baru", on_click=reset_inspection, use_container_width=True)
+
+    if not db_ok:
+        st.error(
+            f"Tidak dapat membaca database Google Sheets. Pastikan sheet dibagikan minimal "
+            f"'Anyone with the link - Viewer'.\n\nDetail: {db_err}"
+        )
+
+    if promo_text:
+        st.markdown(
+            f'<div class="promo-banner">🎉 Promo Aktif: {esc(promo_text)}</div>',
+            unsafe_allow_html=True,
+        )
+
+    # Guard bila halaman aktif membutuhkan sesi user_info tetapi kosong
+    if st.session_state.page != "login" and not st.session_state.user_info:
+        st.session_state.page = "login"
+
+    # ==========================================================================
+    # HALAMAN 1: LOGIN & IDENTITAS KENDARAAN
+    # ==========================================================================
+    if st.session_state.page == "login":
+        st.subheader("1. Login Pemeriksa & Data Kendaraan")
+
+        with st.form("form_login_kendaraan", clear_on_submit=False):
+            c1, c2 = st.columns(2)
+            with c1:
+                npk_val = st.text_input(
+                    "NPK Pemeriksa *",
+                    value=st.session_state.npk_input,
+                    placeholder="Contoh: 60211",
+                )
+                default_type_idx = 0
+                if st.session_state.selected_type in vehicle_types:
+                    default_type_idx = vehicle_types.index(st.session_state.selected_type)
+                type_val = st.selectbox(
+                    "Tipe Kendaraan *",
+                    options=vehicle_types if vehicle_types else ["-- Data tipe kendaraan kosong --"],
+                    index=default_type_idx if vehicle_types else 0,
+                    disabled=not bool(vehicle_types),
+                )
+                plat_val = st.text_input(
+                    "Plat Nomor *",
+                    value=st.session_state.plat_nomor,
+                    placeholder="Contoh: B 1234 XYZ",
+                )
+            with c2:
+                nama_pemilik_val = st.text_input(
+                    "Nama Pemilik / Customer *",
+                    value=st.session_state.nama_pemilik,
+                    placeholder="Contoh: Budi Santoso",
+                )
+                no_hp_val = st.text_input(
+                    "No. Telp / WhatsApp Pemilik *",
+                    value=st.session_state.no_hp,
+                    placeholder="Contoh: 081234567890",
+                )
+                st.caption(
+                    f"Info Tarif Aktif: Diskon **{parse_percent(info.get('diskon', '0'))[1]:g}%** | "
+                    f"PPN **{parse_percent(info.get('pajak', '0'))[1]:g}%**"
+                )
+
+            submitted = st.form_submit_button(
+                "Lanjut ke Pemeriksaan 16 Panel →",
+                type="primary",
+                use_container_width=True,
+                disabled=not db_ok,
+            )
+
+        if submitted:
+            st.session_state.npk_input = npk_val.strip()
+            user, user_err = find_user_by_npk(df_users, npk_val)
+            plat_clean = normalize_plat(plat_val)
+            pemilik_clean = collapse_ws(nama_pemilik_val)
+            wa_clean = normalize_phone_wa(no_hp_val)
+
+            errors: List[str] = []
+            if user is None:
+                errors.append(user_err)
+            if not vehicle_types or not type_val or type_val.startswith("--"):
+                errors.append("Tipe kendaraan belum tersedia atau belum dipilih.")
+            if not plat_clean:
+                errors.append("Plat nomor wajib diisi.")
+            if not pemilik_clean:
+                errors.append("Nama pemilik wajib diisi.")
+            if len(wa_clean) < 9:
+                errors.append("No. Telp / WhatsApp pemilik tidak valid (minimal 9 digit).")
+
+            if errors:
+                for e in errors:
+                    st.error(e)
+            else:
+                prices, found_row = get_panel_prices_for_type(df_harga, type_val)
+                st.session_state.user_info = user
+                st.session_state.selected_type = type_val
+                st.session_state.plat_nomor = plat_clean
+                st.session_state.nama_pemilik = pemilik_clean
+                st.session_state.no_hp = wa_clean
+                st.session_state.panel_prices = prices
+                st.session_state.price_row_found = found_row
+                st.session_state.upload_status = None
+                st.session_state.last_uploaded_sig = None
+                st.session_state.page = "pemeriksaan"
+                st.rerun()
+
+        if not df_pemeriksaan.empty:
+            with st.expander(f"Riwayat Pemeriksaan Tersimpan ({len(df_pemeriksaan)} data)"):
+                st.dataframe(df_pemeriksaan, use_container_width=True, hide_index=True)
+
+    # ==========================================================================
+    # HALAMAN 2: PEMERIKSAAN 16 PANEL BODY
+    # ==========================================================================
+    elif st.session_state.page == "pemeriksaan":
+        user = st.session_state.user_info
+        st.subheader("2. Pemeriksaan 16 Panel Body")
+
+        st.markdown(
+            f"""
+            <div class="summary-box">
+                <strong>Pemeriksa:</strong> {esc(user['nama'])} ({esc(user['npk'])}) &nbsp;|&nbsp;
+                <strong>Cabang:</strong> {esc(user['cabang'])}<br>
+                <strong>Kendaraan:</strong> {esc(st.session_state.selected_type)} &nbsp;|&nbsp;
+                <strong>Plat:</strong> {esc(st.session_state.plat_nomor)} &nbsp;|&nbsp;
+                <strong>Pemilik:</strong> {esc(st.session_state.nama_pemilik)} ({esc(st.session_state.no_hp)})
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        if not st.session_state.price_row_found:
+            st.warning(
+                f"Daftar harga untuk tipe kendaraan **{st.session_state.selected_type}** belum ditemukan di tab "
+                f"`{SHEET_HARGA}`. Biaya panel sementara bernilai Rp. 0."
+            )
+
+        nav1, nav2, nav3 = st.columns([2, 2, 2])
+        with nav1:
+            st.button("← Ubah Data Kendaraan", on_click=go_to_page, args=("login",), use_container_width=True)
+        with nav2:
+            st.button("🔄 Reset Semua Panel OK", on_click=set_all_panels_ok, use_container_width=True)
+        with nav3:
+            st.button(
+                "Hitung & Lihat Estimasi →",
+                type="primary",
+                on_click=go_to_page,
+                args=("hasil",),
+                use_container_width=True,
+            )
+
+        st.markdown("---")
+        cols_per_row = 4
+        for start in range(0, len(PANELS), cols_per_row):
+            cols = st.columns(cols_per_row)
+            for col_idx, panel in enumerate(PANELS[start : start + cols_per_row]):
+                key = panel["key"]
+                rk = f"radio_{key}"
+                if rk not in st.session_state:
+                    st.session_state[rk] = st.session_state.panel_status.get(key, "OK")
+                cur_status = st.session_state[rk]
+                harga_panel = float(st.session_state.panel_prices.get(key, 0.0) or 0.0)
+
+                with cols[col_idx]:
+                    with st.container(border=True):
+                        st.markdown(f"**{start + col_idx + 1}. {panel['label']}**")
+                        img_name = panel["ok_img"] if cur_status == "OK" else panel["ng_img"]
+                        img_path = get_asset_path(img_name)
+                        if img_path:
+                            st.image(img_path, use_container_width=True)
+                        else:
+                            badge_cls = "panel-badge-ok" if cur_status == "OK" else "panel-badge-ng"
+                            badge_txt = "✓ KONDISI OK" if cur_status == "OK" else "✗ NOT OK"
+                            st.markdown(
+                                f'<div class="{badge_cls}">{badge_txt}</div>',
+                                unsafe_allow_html=True,
+                            )
+
+                        chosen = st.radio(
+                            f"Status {panel['display']}",
+                            options=["OK", "NOT OK"],
+                            horizontal=True,
+                            key=rk,
+                            label_visibility="collapsed",
+                        )
+                        st.session_state.panel_status[key] = chosen
+
+                        if chosen == "NOT OK":
+                            st.markdown(
+                                f'<span class="status-ng">Biaya: {esc(format_rp(harga_panel))}</span>',
+                                unsafe_allow_html=True,
+                            )
+                        else:
+                            st.caption(f"Tarif: {format_rp(harga_panel)}")
+
+        st.markdown("---")
+        pajak_pct_avail = parse_percent(info.get("pajak", "0"))[1]
+        if pajak_pct_avail > 0:
+            st.checkbox(
+                f"Sertakan PPN ({pajak_pct_avail:g}%) dalam Total Akhir",
+                key="include_ppn",
+            )
+        else:
+            st.session_state.include_ppn = False
+
+        totals = calculate_totals(
+            st.session_state.panel_status,
+            st.session_state.panel_prices,
+            info,
+            st.session_state.include_ppn,
+        )
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Panel NOT OK", f"{totals['ng_count']} / {len(PANELS)}")
+        m2.metric("Estimasi Normal", format_rp(totals["total_harga"]))
+        m3.metric(f"Biaya Spesial (-{totals['diskon_pct']:g}%)", format_rp(totals["biaya_spesial"]))
+        m4.metric(
+            f"Total Akhir{' (+PPN)' if totals['include_ppn'] else ''}",
+            format_rp(totals["total_akhir"]),
+        )
+
+        st.button(
+            "Lihat Hasil Estimasi & Simpan →",
+            type="primary",
+            on_click=go_to_page,
+            args=("hasil",),
+            use_container_width=True,
+        )
+
+    # ==========================================================================
+    # HALAMAN 3: HASIL ESTIMASI, PDF, WHATSAPP & UPLOAD
+    # ==========================================================================
+    elif st.session_state.page == "hasil":
+        user = st.session_state.user_info
+        if not st.session_state.hasil_timestamp_wib:
+            st.session_state.hasil_timestamp_wib = dt.datetime.now(WIB_TZ).strftime("%Y-%m-%d %H:%M:%S")
+        timestamp_wib = st.session_state.hasil_timestamp_wib
+
+        pajak_pct_avail = parse_percent(info.get("pajak", "0"))[1]
+        if pajak_pct_avail > 0:
+            st.checkbox(
+                f"Sertakan PPN ({pajak_pct_avail:g}%) pada dokumen & simpanan",
+                key="include_ppn",
+            )
+        else:
+            st.session_state.include_ppn = False
+
+        totals = calculate_totals(
+            st.session_state.panel_status,
+            st.session_state.panel_prices,
+            info,
+            st.session_state.include_ppn,
+        )
+
+        st.subheader("3. Hasil Estimasi Biaya Perbaikan Body")
+        st.markdown(
+            f"""
+            <div class="summary-box">
+                <strong>Plat Nomor:</strong> {esc(st.session_state.plat_nomor)} &nbsp;|&nbsp;
+                <strong>Tipe:</strong> {esc(st.session_state.selected_type)} &nbsp;|&nbsp;
+                <strong>Pemilik:</strong> {esc(st.session_state.nama_pemilik)} ({esc(st.session_state.no_hp)})<br>
+                <strong>Pemeriksa (SA):</strong> {esc(user['nama'])} ({esc(user['npk'])}) &nbsp;|&nbsp;
+                <strong>Cabang:</strong> {esc(user['cabang'])} &nbsp;|&nbsp;
+                <strong>Waktu:</strong> {esc(timestamp_wib)} WIB
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Total Estimasi Normal", format_rp(totals["total_harga"]))
+        k2.metric(f"Diskon ({totals['diskon_pct']:g}%)", f"- {format_rp(totals['nominal_diskon'])}")
+        k3.metric("Biaya Spesial", format_rp(totals["biaya_spesial"]))
+        if totals["include_ppn"]:
+            k4.metric(
+                f"Total Akhir (+PPN {totals['pajak_pct']:g}%)",
+                format_rp(totals["total_akhir"]),
+            )
+        else:
+            k4.metric("Total Akhir (Tanpa PPN)", format_rp(totals["total_akhir"]))
+
+        display_df = pd.DataFrame(
+            [
+                {
+                    "No": r["No"],
+                    "Nama Panel": r["Panel"],
+                    "Status": r["Status"],
+                    "Estimasi Biaya": r["Biaya"],
+                }
+                for r in totals["panel_rows"]
+            ]
+        )
+        st.dataframe(display_df, use_container_width=True, hide_index=True)
+
+        # Signature untuk mencegah duplikasi upload data yang sama
+        upload_sig = (
+            st.session_state.plat_nomor,
+            st.session_state.selected_type,
+            st.session_state.nama_pemilik,
+            st.session_state.no_hp,
+            tuple((r["Key"], r["Status"], r["BiayaNum"]) for r in totals["panel_rows"]),
+            totals["include_ppn"],
+            totals["total_akhir"],
+        )
+
+        record, row_values = build_pemeriksaan_payload(
+            timestamp_wib=timestamp_wib,
+            vehicle_type=st.session_state.selected_type,
+            user_info=user,
+            plat_nomor=st.session_state.plat_nomor,
+            nama_pemilik=st.session_state.nama_pemilik,
+            no_hp_wa=st.session_state.no_hp,
+            totals=totals,
+        )
+
+        pdf_bytes = build_estimasi_pdf(
+            plat_nomor=st.session_state.plat_nomor,
+            vehicle_type=st.session_state.selected_type,
+            nama_pemilik=st.session_state.nama_pemilik,
+            no_hp=st.session_state.no_hp,
+            nama_pemeriksa=user["nama"],
+            npk_pemeriksa=user["npk"],
+            cabang=user["cabang"],
+            timestamp_wib=timestamp_wib,
+            panel_rows=totals["panel_rows"],
+            total_harga=totals["total_harga"],
+            diskon_pct=totals["diskon_pct"],
+            nominal_diskon=totals["nominal_diskon"],
+            biaya_spesial=totals["biaya_spesial"],
+            include_ppn=totals["include_ppn"],
+            pajak_pct=totals["pajak_pct"],
+            nominal_ppn=totals["nominal_ppn"],
+            total_akhir=totals["total_akhir"],
+            promo=promo_text,
+            kontak_text=kontak_text,
+            booking=booking_text,
+        )
+
+        html_doc = build_estimasi_html(
+            plat_nomor=st.session_state.plat_nomor,
+            vehicle_type=st.session_state.selected_type,
+            nama_pemilik=st.session_state.nama_pemilik,
+            no_hp=st.session_state.no_hp,
+            nama_pemeriksa=user["nama"],
+            npk_pemeriksa=user["npk"],
+            cabang=user["cabang"],
+            timestamp_wib=timestamp_wib,
+            panel_rows=totals["panel_rows"],
+            total_harga=totals["total_harga"],
+            diskon_pct=totals["diskon_pct"],
+            nominal_diskon=totals["nominal_diskon"],
+            biaya_spesial=totals["biaya_spesial"],
+            include_ppn=totals["include_ppn"],
+            pajak_pct=totals["pajak_pct"],
+            nominal_ppn=totals["nominal_ppn"],
+            total_akhir=totals["total_akhir"],
+            promo=promo_text,
+            kontak_text=kontak_text,
+            booking=booking_text,
+        )
+
+        safe_plat = re.sub(r"[^A-Za-z0-9]+", "_", st.session_state.plat_nomor).strip("_") or "UNIT"
+        tgl_file = timestamp_wib.split(" ")[0].replace("-", "")
+
+        wa_msg = build_whatsapp_message(
+            plat_nomor=st.session_state.plat_nomor,
+            vehicle_type=st.session_state.selected_type,
+            nama_pemilik=st.session_state.nama_pemilik,
+            nama_pemeriksa=user["nama"],
+            cabang=user["cabang"],
+            timestamp_wib=timestamp_wib,
+            totals=totals,
+            promo=promo_text,
+            kontak_text=kontak_text,
+            booking=booking_text,
+        )
+        wa_digits = normalize_phone_wa(st.session_state.no_hp)
+        wa_url = f"https://wa.me/{wa_digits}?text={urllib.parse.quote(wa_msg)}"
+
+        st.markdown("---")
+        act1, act2, act3, act4 = st.columns(4)
+        with act1:
+            already_uploaded = st.session_state.last_uploaded_sig == upload_sig
+            if st.button(
+                "✓ Sudah Tersimpan" if already_uploaded else "💾 Simpan ke Google Sheets",
+                type="primary",
+                disabled=already_uploaded,
+                use_container_width=True,
+            ):
+                if not apps_script_url:
+                    st.warning(
+                        "URL Web App Apps Script (`/exec`) belum diisi. Silakan isi di sidebar kiri "
+                        "atau melalui `st.secrets['APPS_SCRIPT_URL']`."
+                    )
+                else:
+                    with st.spinner("Menyimpan data pemeriksaan ke Google Sheets..."):
+                        ok_up, msg_up, _ = upload_pemeriksaan(
+                            apps_script_url, spreadsheet_id, record, row_values
+                        )
+                    st.session_state.upload_status = (ok_up, msg_up)
+                    if ok_up:
+                        st.session_state.last_uploaded_sig = upload_sig
+                        load_sheet_df.clear()
+                        st.rerun()
+        with act2:
+            st.download_button(
+                "📄 Download PDF (A4)",
+                data=pdf_bytes,
+                file_name=f"Estimasi_{safe_plat}_{tgl_file}.pdf",
+                mime="application/pdf",
+                use_container_width=True,
+            )
+        with act3:
+            st.download_button(
+                "🌐 Download HTML",
+                data=html_doc.encode("utf-8"),
+                file_name=f"Estimasi_{safe_plat}_{tgl_file}.html",
+                mime="text/html",
+                use_container_width=True,
+            )
+        with act4:
+            if wa_digits:
+                st.link_button("📲 Kirim via WhatsApp", wa_url, use_container_width=True)
+            else:
+                st.button("📲 Kirim via WhatsApp", disabled=True, use_container_width=True)
+
+        if st.session_state.upload_status is not None:
+            ok_flag, msg_text = st.session_state.upload_status
+            if ok_flag:
+                st.success(f"Data berhasil disimpan ke tab `{SHEET_UPLOAD}`: {msg_text}")
+            else:
+                st.error(f"Gagal menyimpan data ke Google Sheets: {msg_text}")
+
+        with st.expander("Preview & Cetak Lembar Estimasi (HTML / Print PDF)"):
+            components.html(html_doc, height=840, scrolling=True)
+
+        with st.expander("Salin Teks Ringkasan WhatsApp"):
+            st.text_area("Pesan WhatsApp", value=wa_msg, height=240, label_visibility="collapsed")
+
+        st.markdown("---")
+        b1, b2 = st.columns(2)
+        with b1:
+            st.button(
+                "← Kembali Edit Panel",
+                on_click=go_to_page,
+                args=("pemeriksaan",),
+                use_container_width=True,
+            )
+        with b2:
+            st.button(
+                "🆕 Pemeriksaan Baru",
+                on_click=reset_inspection,
+                use_container_width=True,
+            )
+
+
+if __name__ == "__main__":
+    main()
