@@ -596,7 +596,7 @@ def build_estimasi_pdf(
     # 1. Header banner merah Daihatsu
     rect_fill(36, 758, 523, 58, 0.776, 0.157, 0.157)
     rect_fill(36, 754, 523, 4, 0.557, 0.000, 0.000)
-    draw_text(48, 792, "SI BOKA - ESTIMASI BIAYA PERBAIKAN BODY", size=13.5, bold=True, color=(1, 1, 1))
+    draw_text(48, 792, "ESTIMASI BIAYA PERBAIKAN BODY REPAIR", size=13.5, bold=True, color=(1, 1, 1))
     draw_text(48, 773, f"{cabang}  |  Body & Paint Service", size=9.0, color=(0.98, 0.90, 0.90))
     draw_text(547, 794, "LEMBAR ESTIMASI", size=8.5, bold=True, color=(1, 1, 1), align="right")
     draw_text(547, 777, f"Tanggal: {tgl_pendek}", size=8.0, color=(0.98, 0.90, 0.90), align="right")
